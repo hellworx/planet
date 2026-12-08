@@ -1,0 +1,342 @@
+# Planetiler custom schema for the tileserver-gl "offroad" overlay tileset.
+#
+# Why this tileset exists
+# ----------------------
+# The OpenMapTiles transportation layer in planet.mbtiles flattens road
+# quality to surface=paved|unpaved and only carries tracks from tile z12. That
+# is enough for a street map and useless for planning an offroad trip: the
+# question is "is this track a solid gravel grade1 or a mud grade5", and the
+# answer only exists in the raw OSM tags (tracktype / smoothness / surface).
+#
+# This overlay re-emits the ways that matter for offroad use, carrying the raw
+# tags through, so the style can classify them at any zoom:
+#
+#   layer `offroad`        tile z10-14 (view z11+)  tracks, trails, unpaved ways
+#   layer `offroad_paved`  tile z11-14 (view z12+)  paved ways you may not drive
+#
+# Zoom convention: tileserver-gl's MapLibre-native renderer reads vector source
+# tiles one zoom BELOW the view zoom (512 px tiles), so tileset min_zoom 10 ==
+# view zoom 11 and min_zoom 11 == view z12. This is load-bearing: with
+# min_zoom 11 the z11 views render blank.
+#
+# Build it with tilegl/generate-offroad-mbtiles.sh
+# (make tilegl-generate-offroad file=<pbf>), then re-run
+# tilegl/build-offroad-style.py and restart the tilegl service.
+
+schema_name: Offroad overlay
+schema_description: >-
+  Tracks, trails and unpaved ways with their raw OSM surface / tracktype /
+  smoothness / access tags, for the tileserver-gl "offroad" style (quality
+  tiers from view z11, paved pedestrian roads from view z12).
+attribution: <a href="https://www.openstreetmap.org/copyright" target="_blank">&copy; OpenStreetMap contributors</a>
+is_overlay: true
+
+args:
+  osm_path:
+    description: local path of the OSM .osm.pbf extract
+    default: /data/import/poland-20260528.osm.pbf
+
+sources:
+  osm:
+    type: osm
+    local_path: '${ args.osm_path }'
+
+layers:
+  - id: offroad
+    features:
+      - source: osm
+        geometry: line
+        min_zoom: 10
+        # include_when is an OR across keys:
+        #  - the countryside trail classes are always in (`path` is what most
+        #    forest/mountain trails are mapped as, `bridleway` likewise). Urban
+        #    footway/cycleway/steps are deliberately NOT class-matched: the
+        #    untagged ones would flood every city at z11 with park paths,
+        #  - an explicit track grade or unpaved surface pulls the way in
+        #    whatever its class (gravel service roads, dirt residential,
+        #    unpaved secondary, ...),
+        #  - `4wd_only=yes` is offroad-relevant even without any surface tag.
+        include_when:
+          highway: [track, path, bridleway]
+          tracktype: [grade1, grade2, grade3, grade4, grade5]
+          surface: [unpaved, compacted, fine_gravel, gravel, pebblestone,
+                    dirt, earth, ground, mud, sand, grass, clay, rock,
+                    woodchips, unpaved_track]
+          '4wd_only': ['yes']
+        exclude_when:
+          # a square or yard painted as surface=dirt is an area, not a way
+          area: [yes, "true"]
+          # a way that matched a class rule but is paved (path+asphalt,
+          # footway+paving_stones, ...) - the map is about ways you can drive
+          # or push a bike through; paved city detail lives in planet.mbtiles
+          surface: [paved, asphalt, chipseal, concrete, concrete:plates,
+                    concrete:lanes, paving_stones, sett, cobblestone,
+                    unhewn_cobblestone, metal, wood, wood_paving, grass_paver]
+        attributes:
+          - key: highway
+            tag_value: highway
+          - key: surface
+            tag_value: surface
+          - key: tracktype
+            tag_value: tracktype
+          - key: smoothness
+            tag_value: smoothness
+          - key: sac_scale
+            tag_value: sac_scale
+          - key: trail_visibility
+            tag_value: trail_visibility
+          - key: access
+            tag_value: access
+          - key: motor_vehicle
+            tag_value: motor_vehicle
+          - key: vehicle
+            tag_value: vehicle
+          - key: bicycle
+            tag_value: bicycle
+          - key: '4wd_only'
+            tag_value: '4wd_only'
+          - key: ford
+            tag_value: ford
+          - key: width
+            tag_value: width
+          - key: bridge
+            tag_value: bridge
+          - key: tunnel
+            tag_value: tunnel
+    # stitch the consecutive segments of one way back into a single line per
+    # tile, otherwise a track is a chain of 2-point lines and the dash pattern
+    # restarts every few metres
+    tile_post_process:
+      merge_line_strings:
+        min_length: 1
+        min_length_at_max_zoom: 0.1
+        tolerance: 0.5
+        tolerance_at_max_zoom: 0.0625
+        buffer: 4
+
+  # Paved ways closed to motor traffic: highway=pedestrian (the Morskie Oko
+  # access road is the case that exposed the gap), pedestrian streets, market
+  # squares that are lines. The `offroad` layer excludes every paved surface by
+  # design, so without this layer such a road is invisible even though
+  # openstreetmap-carto draws it as a road. The style draws them as a solid
+  # light line: "a road - but you may not drive it".
+  - id: offroad_paved
+    features:
+      - source: osm
+        geometry: line
+        # tile z11 = view z12 (see the zoom note above)
+        min_zoom: 11
+        include_when:
+          highway: [pedestrian]
+        exclude_when:
+          # a pedestrian square is an area, not a road
+          area: [yes, "true"]
+        attributes:
+          - key: highway
+            tag_value: highway
+          - key: surface
+            tag_value: surface
+          - key: smoothness
+            tag_value: smoothness
+          - key: access
+            tag_value: access
+          - key: motor_vehicle
+            tag_value: motor_vehicle
+          - key: bridge
+            tag_value: bridge
+          - key: tunnel
+            tag_value: tunnel
+    tile_post_process:
+      merge_line_strings:
+        min_length: 1
+        min_length_at_max_zoom: 0.1
+        tolerance: 0.5
+        tolerance_at_max_zoom: 0.0625
+        buffer: 4
+
+  # Topographic / trip-planning POIs. OpenMapTiles' `poi` layer only carries
+  # the urban ones and only from tile z14 (view z15), so a peak, a mountain hut
+  # or a spring - the things you plan an offroad day around - never show up.
+  # Raw OSM has them, so the overlay emits the small set that matters at a
+  # useful zoom.
+  - id: offroad_poi
+    features:
+      - source: osm
+        geometry: point
+        # tile z11 = view z12
+        min_zoom: 11
+        # the set you plan an offroad day around - not every bench and tap
+        include_when:
+          natural: [peak, saddle, volcano, cave_entrance, spring, waterfall]
+          tourism: [alpine_hut, wilderness_hut, camp_site, viewpoint]
+          amenity: [shelter, drinking_water]
+        attributes:
+          - key: name
+            tag_value: name
+          - key: ele
+            tag_value: ele
+          - key: natural
+            tag_value: natural
+          - key: tourism
+            tag_value: tourism
+          - key: amenity
+            tag_value: amenity
+
+  # Marsh / bog polygons. This is the one non-line feature the offroad style
+  # needs: a bog is impassable, and OpenMapTiles' landcover layer drops most of
+  # them (measured: the Biebrza marshes - 429 polygons / 273 km2 in the Polish
+  # extract - render as empty paper from its tiles at z12-14). Raw OSM has
+  # them all, so the overlay carries them as their own fill layer.
+  - id: offroad_landcover
+    features:
+      - source: osm
+        geometry: polygon
+        # tile z9 = view z10
+        min_zoom: 9
+        include_when:
+          natural: [wetland]
+        attributes:
+          - key: natural
+            tag_value: natural
+          - key: wetland
+            tag_value: wetland
+
+examples:
+  # --- what the `offroad` layer is for -------------------------------------
+  - name: forest track without any quality tags is in (style -> "unknown")
+    input:
+      source: osm
+      geometry: line
+      tags: {highway: track}
+    output:
+      - layer: offroad
+        geometry: line
+        min_zoom: 10
+        tags: {highway: track}
+
+  - name: grade3 track keeps its tracktype
+    input:
+      source: osm
+      geometry: line
+      tags: {highway: track, tracktype: grade3}
+    output:
+      - layer: offroad
+        geometry: line
+        min_zoom: 10
+        tags: {highway: track, tracktype: grade3}
+
+  - name: unpaved forest footway is in, raw surface survives
+    input:
+      source: osm
+      geometry: line
+      tags: {highway: footway, surface: dirt}
+    output:
+      - layer: offroad
+        geometry: line
+        min_zoom: 10
+        tags: {highway: footway, surface: dirt}
+
+  - name: gravel secondary road is in (the quality tier is not track-only)
+    input:
+      source: osm
+      geometry: line
+      tags: {highway: secondary, surface: gravel}
+    output:
+      - layer: offroad
+        geometry: line
+        min_zoom: 10
+        tags: {highway: secondary, surface: gravel}
+
+  - name: 4WD-only way is in even without a surface tag
+    input:
+      source: osm
+      geometry: line
+      tags: {highway: unclassified, '4wd_only': 'yes'}
+    output:
+      - layer: offroad
+        geometry: line
+        min_zoom: 10
+        tags: {highway: unclassified, '4wd_only': 'yes'}
+
+  # --- what stays out of the `offroad` layer -------------------------------
+  - name: paved city footway is out
+    input:
+      source: osm
+      geometry: line
+      tags: {highway: footway, surface: paved}
+    output: []
+
+  - name: paved asphalt path is out
+    input:
+      source: osm
+      geometry: line
+      tags: {highway: path, surface: asphalt}
+    output: []
+
+  # --- the padded twin layer ----------------------------------------------
+  - name: pedestrian road is in its own paved layer (the Morskie Oko case)
+    input:
+      source: osm
+      geometry: line
+      tags: {highway: pedestrian, surface: asphalt, motor_vehicle: private}
+    output:
+      - layer: offroad_paved
+        geometry: line
+        min_zoom: 11
+        tags: {highway: pedestrian, surface: asphalt, motor_vehicle: private}
+
+  - name: pedestrian square is not a road
+    input:
+      source: osm
+      geometry: polygon
+      tags: {highway: pedestrian, area: yes}
+    output: []
+
+  # --- topographic POIs ----------------------------------------------------
+  - name: mountain peak keeps its elevation
+    input:
+      source: osm
+      geometry: point
+      tags: {natural: peak, name: Rysy, ele: '2499'}
+    output:
+      - layer: offroad_poi
+        geometry: point
+        min_zoom: 11
+        tags: {natural: peak, name: Rysy, ele: '2499'}
+
+  - name: mountain hut is in
+    input:
+      source: osm
+      geometry: point
+      tags: {tourism: alpine_hut, name: Schronisko}
+    output:
+      - layer: offroad_poi
+        geometry: point
+        min_zoom: 11
+        tags: {tourism: alpine_hut, name: Schronisko}
+
+  - name: a bench is not a trip-planning POI
+    input:
+      source: osm
+      geometry: point
+      tags: {amenity: bench}
+    output: []
+
+  # --- the one polygon layer ----------------------------------------------
+  - name: marsh is a fill (impassable terrain must be visible)
+    input:
+      source: osm
+      geometry: polygon
+      tags: {natural: wetland, wetland: marsh}
+    output:
+      - layer: offroad_landcover
+        geometry: polygon
+        min_zoom: 9
+        tags: {natural: wetland, wetland: marsh}
+
+  - name: plain landuse polygon is not in the overlay
+    input:
+      source: osm
+      geometry: polygon
+      tags: {landuse: meadow}
+    output: []

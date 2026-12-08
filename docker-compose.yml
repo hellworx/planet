@@ -1,0 +1,252 @@
+# planet - a dockerized planet-scale OpenStreetMap stack.
+#
+# One nginx router (:19080) in front of everything:
+#   /            -> demo (Angular map + search SPA)
+#   /tiles/osm/  -> tileosm    (renderd, openstreetmap-carto raster tiles)
+#   /tiles/gl/   -> tilegl     (tileserver-gl: vector tiles + GL styles)
+#   /nominatim/  -> nominatim  (search / reverse geocoding)
+# postgresql carries both the render (osm) and the nominatim database.
+#
+# All memory caps and ports are env-driven (.env). The defaults below size
+# the serving stack for an 8 GB dev box running a country extract; see
+# README.md for the budget and the import-time caveats.
+
+name: planet
+
+services:
+  postgresql:
+    build:
+      context: ./postgresql
+    container_name: planet-postgresql
+    restart: unless-stopped
+    # shared by the render and the nominatim database; postgresql.conf is
+    # sized to fit inside this cap (shared_buffers + work_mem + misc)
+    mem_limit: ${POSTGRES_MEM:-2.5g}
+    # run as root so the entrypoint can chown the empty bind-mounted
+    # data dir; the postgres daemon itself drops to user `postgres`
+    user: root
+    shm_size: ${POSTGRES_SHM:-256m}
+    # the postgis image's default config_file is $PGDATA/postgresql.conf,
+    # so point postgres at the tuned conf mounted into /etc/postgresql
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    ports:
+      - "${DOCKER_POSTGRESQL_PORT:-19543}:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required (see .env)}
+    volumes:
+      - ./postgresql/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ${DATA_DIR:-/nvme/planet}/database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # tileosm - classic raster tile server: apache + mod_tile + renderd +
+  # mapnik + openstreetmap-carto, serving /tiles/osm/{z}/{x}/{y}.png
+  tileosm:
+    build:
+      context: ./tileosm
+    container_name: planet-tileosm
+    restart: unless-stopped
+    # renderd threads (RENDER_THREADS) x ~0.5-1 GB mapnik each fit inside
+    # this cap
+    mem_limit: ${TILEOSM_MEM:-2g}
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    ports:
+      - "${DOCKER_TILEOSM_PORT:-19070}:80"
+    environment:
+      # renderd threads (run.sh writes it into renderd.conf) - memory-bound,
+      # not CPU-bound: mapnik needs ~0.5-1 GB per busy thread
+      THREADS: ${RENDER_THREADS:-2}
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgresql}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      OSM_DB: ${OSM_DB:-osm}
+      OSM_DB_USER: ${OSM_DB_USER:-osm}
+      OSM_DB_PASSWORD: ${OSM_DB_PASSWORD:?OSM_DB_PASSWORD required (see .env)}
+      PGPASSWORD: ${OSM_DB_PASSWORD:?OSM_DB_PASSWORD required (see .env)}
+    volumes:
+      - ${DATA_DIR:-/nvme/planet}/tiles:/data/tiles
+      - ./tools/scripts:/opt/scripts:ro
+
+  # tools - osm2pgsql / osmium / GDAL / psql workbench for imports and
+  # ad-hoc scripts. Idle (sleep infinity); the cap only matters during
+  # imports, where OSM2PGSQL_CACHE must stay inside it - on an 8 GB box
+  # stop tileosm + tilegl first and raise both for the import (README).
+  tools:
+    build:
+      context: ./tools
+    container_name: planet-tools
+    restart: unless-stopped
+    mem_limit: ${TOOLS_MEM:-512m}
+    entrypoint: ["sleep", "infinity"]
+    environment:
+      THREADS: ${THREADS:-8}
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgresql}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required (see .env)}
+      OSM_DB: ${OSM_DB:-osm}
+      OSM_DB_USER: ${OSM_DB_USER:-osm}
+      OSM_DB_PASSWORD: ${OSM_DB_PASSWORD:?OSM_DB_PASSWORD required (see .env)}
+      OSM2PGSQL_CACHE: ${OSM2PGSQL_CACHE:-2048}
+      # index-speed overrides for tools/scripts/import.sh (empty = off)
+      OSM_MAINTENANCE_WORK_MEM: ${OSM_MAINTENANCE_WORK_MEM:-}
+      OSM_PARALLEL_MAINT_WORKERS: ${OSM_PARALLEL_MAINT_WORKERS:-}
+    volumes:
+      - ./tools/scripts:/opt/scripts
+      - /data/osm:/data/import:ro
+      - ${DATA_DIR:-/nvme/planet}/flat-nodes:/flat-nodes
+
+  # nominatim - geocoder in its own container, sharing the postgresql
+  # service; its own database and roles are created by nominatim/import.sh
+  # (destructive re-import). The container serves the API by default (CMD
+  # serve); the import runs as a one-shot of the same image:
+  #   make nominatim-import file=<name>.osm.pbf
+  nominatim:
+    build:
+      context: ./nominatim
+      args:
+        NOMINATIM_VERSION: ${NOMINATIM_VERSION:-5.3.2}
+    container_name: planet-nominatim
+    restart: unless-stopped
+    # the cap only fills during imports: NOMINATIM_OSM2PGSQL_CACHE must stay
+    # inside it; the API itself uses ~0.5 GB across its uvicorn workers
+    mem_limit: ${NOMINATIM_MEM:-1g}
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    ports:
+      - "${DOCKER_NOMINATIM_PORT:-19090}:8088"
+    environment:
+      # API - the tokenizer + web role are baked into the database at
+      # import time, so these and the import settings below must stay in sync
+      NOMINATIM_DB: ${NOMINATIM_DB:-nominatim}
+      NOMINATIM_TOKENIZER: icu
+      NOMINATIM_DEFAULT_LANGUAGE: en
+      NOMINATIM_USE_US_TIGER_DATA: no
+      NOMINATIM_DATABASE_WEBUSER: ${NOMINATIM_WEB_USER:-nominatim_web}
+      NOMINATIM_DATABASE_DSN: pgsql:dbname=${NOMINATIM_DB:-nominatim};host=${POSTGRES_HOST:-postgresql};port=${POSTGRES_PORT:-5432};user=${NOMINATIM_WEB_USER:-nominatim_web};password=${NOMINATIM_WEB_PASSWORD:?NOMINATIM_WEB_PASSWORD required (see .env)}
+      NOMINATIM_API_POOL_SIZE: ${NOMINATIM_API_POOL_SIZE:-3}
+      NOMINATIM_QUERY_TIMEOUT: 10
+      NOMINATIM_REQUEST_TIMEOUT: 60
+      PORT: 8088
+      WEB_CONCURRENCY: ${NOMINATIM_API_WORKERS:-1}
+      # import path (entrypoint `import`) - superuser access for the
+      # role/db setup in import.sh, which overrides the DSN internally
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgresql}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required (see .env)}
+      NOMINATIM_IMPORT_USER: ${NOMINATIM_IMPORT_USER:-nominatim_import}
+      NOMINATIM_IMPORT_PASSWORD: ${NOMINATIM_IMPORT_PASSWORD:?NOMINATIM_IMPORT_PASSWORD required (see .env)}
+      NOMINATIM_WEB_USER: ${NOMINATIM_WEB_USER:-nominatim_web}
+      NOMINATIM_WEB_PASSWORD: ${NOMINATIM_WEB_PASSWORD:?NOMINATIM_WEB_PASSWORD required (see .env)}
+      NOMINATIM_IMPORT_STYLE: ${NOMINATIM_IMPORT_STYLE:-full}
+      NOMINATIM_INDEX_THREADS: ${NOMINATIM_INDEX_THREADS:-4}
+      NOMINATIM_OSM2PGSQL_CACHE: ${NOMINATIM_OSM2PGSQL_CACHE:-2048}
+      # partitioned tables - only pay off for planet / multi-region imports
+      NOMINATIM_PARTITION: ${NOMINATIM_PARTITION:-no}
+    volumes:
+      - ${DATA_DIR:-/nvme/planet}/nominatim/project:/srv/nominatim/project
+      - /data/osm:/data/import:ro
+      - ${DATA_DIR:-/nvme/planet}/nominatim/flatnode:/flatnode
+      - ./nominatim/import.sh:/opt/import.sh:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8088/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  # tilegl - tileserver-gl: vector tiles (OpenMapTiles MBTiles) + server-side
+  # raster rendering of MapLibre GL styles, routed under /tiles/gl/. Data and
+  # styles live in ${DATA_DIR}/tilegl (make tilegl-assets / tilegl-generate);
+  # the config ships in the repo and is mounted read-only.
+  #
+  # NOTE: raster tiles are rendered through Xvfb + Mesa software GL
+  # (llvmpipe) - the upstream image has no GPU path, a host GPU is unused.
+  tilegl:
+    image: maptiler/tileserver-gl:${TILEGL_VERSION:-v5.7.0}
+    container_name: planet-tilegl
+    restart: unless-stopped
+    # stack-wide dev convention: run as root so the entrypoint can seed the
+    # cache/style dirs on the root-owned DATA_DIR bind mount
+    user: root
+    # MapLibre GL native renderer pool (maxRendererPoolSizes in config.json)
+    # + the MBTiles page cache - keep the pool small on an 8 GB box
+    mem_limit: ${TILEGL_MEM:-1g}
+    # the config already pins allowedHosts; the env copy just silences the
+    # startup HNP warning (it is checked before the config file is read)
+    environment:
+      TILESERVER_GL_ALLOWED_HOSTS: localhost,127.0.0.1
+    ports:
+      - "${DOCKER_TILEGL_PORT:-19100}:8080"
+    volumes:
+      - ${DATA_DIR:-/nvme/planet}/tilegl:/data
+      - ./tilegl/config.json:/data/config.json:ro
+    # the wrapper seeds the style/font/sprite dirs on a fresh, not yet
+    # `make tilegl-assets`'d ${DATA_DIR}/tilegl (tileserver-gl exits when its
+    # configured paths are missing); then it hands its args ("$@") to the
+    # image entrypoint, which starts Xvfb + tileserver-gl.
+    # --ignore-missing-files: the optional relief tilesets (contours/hillshade,
+    # built by `make tilegl-generate-elevation`) are listed in config.json
+    # but need not exist yet; without the flag a missing MBTiles is fatal
+    entrypoint: ["/bin/sh", "-c",
+                 "mkdir -p /data/styles /data/fonts /data/sprites /data/files && exec /usr/src/app/docker-entrypoint.sh \"$@\"",
+                 "planet-tilegl"]
+    command: ["--config", "/data/config.json", "--port", "8080", "--verbose",
+              "--ignore-missing-files"]
+
+  # nginx - the stack's single entry point: routing + on-disk tile caching.
+  # /tiles/osm/ is cached for 1 day in ${DATA_DIR}/cache/osm, /tiles/gl/ per
+  # style for 1 year in ${DATA_DIR}/cache/styles, /nominatim/ proxied uncached.
+  nginx:
+    build:
+      context: ./nginx
+      args:
+        NGINX_VERSION: ${NGINX_VERSION:-1.29-alpine}
+    container_name: planet-nginx
+    restart: unless-stopped
+    mem_limit: 64m
+    # per-style cache paths live one level below the bind mount; nginx only
+    # creates the leaf, so seed the parents (a wiped cache needs them)
+    command: ["/bin/sh", "-c",
+              "mkdir -p /var/cache/nginx/osm /var/cache/nginx/styles /var/cache/nginx/shared && exec nginx -g 'daemon off;'"]
+    # started-only: the nginx conf resolves upstream names per request
+    # (resolver 127.0.0.11), so the router neither needs them up at start
+    # nor pins their IPs
+    depends_on:
+      tileosm:
+        condition: service_started
+      tilegl:
+        condition: service_started
+      nominatim:
+        condition: service_started
+      demo:
+        condition: service_started
+    ports:
+      - "${DOCKER_HTTP_PORT:-19080}:80"
+    volumes:
+      - ${DATA_DIR:-/nvme/planet}/cache:/var/cache/nginx
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  # demo - Angular map + Nominatim search app. nginx serves the static
+  # Angular build; the router proxies / to this container, so the app, the
+  # tiles and the geocoder are all same-origin for the browser (no CORS).
+  demo:
+    build:
+      context: ./demo
+    container_name: planet-demo
+    restart: unless-stopped
+    mem_limit: 64m

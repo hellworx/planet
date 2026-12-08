@@ -1,0 +1,100 @@
+# Planetiler custom schema for the tileserver-gl "contours" overlay tileset.
+#
+# Contour lines derived from the SRTM DEM (see generate-elevation-mbtiles.sh):
+# one `contour` layer carrying `elev` (metres, integer) and `kind`
+# (`minor` | `index`, where index = every 100 m). The offroad style draws
+# minor and index lines differently and labels the index ones.
+#
+# Two sources on purpose: the script generates the two contour sets with
+# `gdal_contour -fl` (non-overlapping level lists, so no line is emitted
+# twice), rather than deriving "is this a 100 m line" downstream.
+#
+# Run it through tilegl/generate-elevation-mbtiles.sh
+# (make tilegl-generate-elevation).
+
+schema_name: Elevation contours overlay
+schema_description: >-
+  Contour lines from the SRTM DEM (SRTM1 ~30 m for Poland, SRTMGL3 ~90 m for
+  the planet - interval set by the builder: MINOR_INTERVAL/INDEX_INTERVAL),
+  with the index levels flagged, for the tileserver-gl "offroad" style.
+attribution: 'Elevation: SRTM (NASA/USGS)'
+is_overlay: true
+
+args:
+  minor_path:
+    description: GeoJSONSeq with the minor contour lines
+    default: /data/elevation/contours-minor.geojsonseq
+  index_path:
+    description: GeoJSONSeq with the index (every 100 m) contour lines
+    default: /data/elevation/contours-index.geojsonseq
+
+sources:
+  contour_minor:
+    type: geojson
+    local_path: '${ args.minor_path }'
+  contour_index:
+    type: geojson
+    local_path: '${ args.index_path }'
+
+layers:
+  - id: contour
+    features:
+      # tileserver-gl's MapLibre-native renderer reads vector source tiles one
+      # zoom *below* the view zoom, so min_zoom 12 here == view zoom 13 - the
+      # same convention as offroad-overlay.yaml. A 20 m interval at tile z11
+      # (view z12) in the Tatras is a wall of lines: below view z13 only the
+      # index contours are drawn.
+      - source: contour_minor
+        geometry: line
+        min_zoom: 12
+        min_size: 4
+        attributes:
+          - key: elev
+            tag_value: elev
+            type: integer
+          - key: kind
+            value: minor
+      # index contours are the long, readable lines: one tile zoom earlier
+      - source: contour_index
+        geometry: line
+        min_zoom: 10
+        min_size: 4
+        attributes:
+          - key: elev
+            tag_value: elev
+            type: integer
+          - key: kind
+            value: index
+    # merge consecutive segments of the same contour line into one line per
+    # tile; min_length drops the sub-pixel specks that a 20 m interval
+    # produces on flat ground at overview zooms
+    tile_post_process:
+      merge_line_strings:
+        min_length: 1
+        min_length_at_max_zoom: 0.25
+        tolerance: 0.5
+        tolerance_at_max_zoom: 0.0625
+        buffer: 4
+
+examples:
+  - name: minor contour line carries its elevation
+    input:
+      source: contour_minor
+      geometry: line
+      tags: {elev: '1420'}
+    output:
+      - layer: contour
+        geometry: line
+        min_zoom: 12
+        tags: {elev: 1420, kind: minor}
+
+  - name: index contour line is flagged
+    input:
+      source: contour_index
+      geometry: line
+      tags: {elev: '1400'}
+    output:
+      - layer: contour
+        geometry: line
+        min_zoom: 10
+        tags: {elev: 1400, kind: index}

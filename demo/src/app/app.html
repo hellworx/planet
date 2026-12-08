@@ -1,0 +1,166 @@
+<nav class="navbar navbar-dark bg-dark flex-shrink-0">
+  <div class="container-fluid">
+    <span class="navbar-brand mb-0 h1"> <i class="bi bi-globe-americas"></i> Planet </span>
+    <button
+      type="button"
+      class="btn btn-outline-light btn-sm d-lg-none"
+      aria-label="Toggle sidebar"
+      (click)="toggleDrawer()"
+    >
+      <i class="bi bi-list"></i>
+    </button>
+  </div>
+</nav>
+
+<div class="layout">
+  <aside class="sidebar" [class.sidebar-open]="drawerOpen()">
+    <div class="p-3">
+      <div class="d-flex justify-content-end mb-2 d-lg-none">
+        <button type="button" class="btn btn-sm btn-outline-secondary" (click)="closeDrawer()">
+          <i class="bi bi-x-lg"></i> Close
+        </button>
+      </div>
+      <label class="form-label small text-body-secondary mb-1" for="basemap">Base map</label>
+      <select
+        #basemapSelect
+        id="basemap"
+        class="form-select form-select-sm mb-3"
+        (change)="onBasemap(basemapSelect.value)"
+      >
+        @for (option of basemaps(); track option.id) {
+          <!-- [selected] is applied as each option is created, so the default
+               survives the list resolving after the first render -->
+          <option [value]="option.id" [selected]="option.id === basemap()">
+            {{ option.label }}
+          </option>
+        }
+      </select>
+
+      <div class="input-group">
+        <span class="input-group-text">
+          <i class="bi bi-search"></i>
+        </span>
+        <input
+          #query
+          type="search"
+          class="form-control"
+          placeholder="Search places, e.g. Warsaw"
+          autocomplete="off"
+          (input)="onQuery(query.value)"
+        />
+      </div>
+
+      <!-- click anywhere on the map -> marker + reverse geocoded details -->
+      @if (picked()) {
+        <section class="picked mt-3" aria-live="polite">
+          <div class="d-flex align-items-center gap-2">
+            <span class="picked-title"> <i class="bi bi-crosshair"></i> Selected location </span>
+            <button
+              type="button"
+              class="picked-clear btn btn-link btn-sm p-0 ms-auto"
+              title="Clear selection"
+              aria-label="Clear selection"
+              (click)="onClearLocation()"
+            >
+              <i class="bi bi-x-lg"></i>
+            </button>
+          </div>
+
+          <div class="picked-coords text-body-secondary">
+            {{ pickedCoordinates() }}
+          </div>
+
+          @if (locating()) {
+            <div class="d-flex align-items-center gap-2 text-body-secondary mt-2">
+              <span
+                class="spinner-border spinner-border-sm"
+                role="status"
+                aria-hidden="true"
+              ></span>
+              Looking it up…
+            </div>
+          } @else if (locationFailed()) {
+            <div class="alert alert-danger py-2 mt-2 mb-0" role="alert">
+              Reverse geocoding failed — is the stack running?
+            </div>
+          } @else if (location(); as place) {
+            <p class="picked-name fw-semibold mt-2 mb-1">
+              {{ place.name || place.display_name }}
+            </p>
+            @if (place.name && place.name !== place.display_name) {
+              <small class="text-body-secondary d-block picked-subject">
+                {{ place.display_name }}
+              </small>
+            }
+            @if (typeBadge()) {
+              <span class="badge text-bg-secondary picked-badge">{{ typeBadge() }}</span>
+            }
+            @if (addressRows().length) {
+              <dl class="picked-address mt-2 mb-0">
+                @for (row of addressRows(); track row.label) {
+                  <dt>{{ row.label }}</dt>
+                  <dd>{{ row.value }}</dd>
+                }
+              </dl>
+            }
+            <a
+              class="picked-link d-inline-block small mt-2"
+              [href]="osmUrl(place)"
+              target="_blank"
+              rel="noopener"
+            >
+              Open in OpenStreetMap <i class="bi bi-box-arrow-up-right"></i>
+            </a>
+          } @else if (located()) {
+            <p class="text-body-secondary small mt-2 mb-0">
+              Nothing found at this point (ocean, or unmapped area).
+            </p>
+          }
+        </section>
+      }
+
+      @if (loading()) {
+        <div class="d-flex align-items-center gap-2 text-body-secondary mt-3">
+          <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+          Searching…
+        </div>
+      } @else if (failed()) {
+        <div class="alert alert-danger py-2 mt-3" role="alert">
+          Nominatim search failed — is the stack running?
+        </div>
+      } @else if (results().length) {
+        <ul class="list-group list-group-flush mt-3">
+          @for (result of results(); track result.place_id) {
+            <li class="list-group-item px-0">
+              <button type="button" class="search-result" (click)="onResult(result)">
+                <span class="fw-semibold d-block text-truncate">
+                  <i class="bi bi-geo-alt text-danger"></i>
+                  {{ result.name || result.display_name }}
+                </span>
+                @if (result.name && result.name !== result.display_name) {
+                  <small class="search-result-detail text-body-secondary">
+                    {{ result.display_name }}
+                  </small>
+                }
+              </button>
+            </li>
+          }
+        </ul>
+      } @else if (searched()) {
+        <p class="text-body-secondary mt-3 mb-0">No results found.</p>
+      } @else {
+        <p class="text-body-secondary small mt-3 mb-0">
+          Type at least 3 characters to search the local Nominatim, or click the map to identify a
+          point.
+        </p>
+      }
+    </div>
+  </aside>
+
+  <main class="map-area">
+    <app-map [basemap]="basemap()" (pick)="onPick($event)" />
+  </main>
+</div>
+
+<!-- phone drawer backdrop - dismisses the sidebar (hidden on desktop) -->
+<div class="drawer-backdrop" [class.show]="drawerOpen()" (click)="closeDrawer()"></div>

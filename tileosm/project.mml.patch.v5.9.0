@@ -1,0 +1,15 @@
+--- project.mml	2025-02-16 21:32:24.662136210 +0100
++++ project.mml	2025-02-17 10:05:02.397719404 +0100
+@@ -14,7 +14,11 @@
+     srs: *srs
+   osm2pgsql: &osm2pgsql
+     type: "postgis"
+-    dbname: "gis"
++    dbname: "%POSTGRES_DB%"
++    host: "%POSTGRES_HOST%"
++    port: "%POSTGRES_PORT%"
++    user: "%POSTGRES_USER%"
++    password: "%POSTGRES_PASSWORD%"
+     key_field: ""
+     geometry_field: "way"
+     srid: *srid

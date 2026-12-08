@@ -1,10 +1,17 @@
-*.log
-*.pyc
+# local configuration (copy from .env.example)
+.env
 
+# logs / scratch
+*.log
+temp/
+
+# python / mac cruft
+__pycache__/
+*.pyc
 ._DS*
 ._*
 **/._DS*
 **/._*
 
+# local notes
 VIBE.md
-temp/

@@ -1,0 +1,120 @@
+{
+  "options": {
+    "paths": {
+      "root": "",
+      "styles": "styles",
+      "fonts": "fonts",
+      "sprites": "sprites",
+      "mbtiles": "",
+      "pmtiles": "",
+      "files": "files"
+    },
+    "domains": ["localhost:19100", "127.0.0.1:19100"],
+    "allowedHosts": "localhost,127.0.0.1",
+    "frontPage": true,
+    "serveAllFonts": true,
+    "serveAllStyles": false,
+    "serveStaticMaps": true,
+    "maxScaleFactor": 3,
+    "maxSize": 2048,
+    "tileMargin": 128,
+    "formatOptions": {
+      "png": {
+        "palette": true,
+        "colours": 256
+      }
+    },
+    "minRendererPoolSizes": [1],
+    "maxRendererPoolSizes": [2],
+    "staticAttributionText": "(c) OpenMapTiles (c) OpenStreetMap contributors"
+  },
+  "styles": {
+    "basic": {
+      "style": "osm-bright/style.json",
+      "serve_rendered": true,
+      "serve_data": true,
+      "tilejson": {
+        "bounds": [-180, -85.05113, 180, 85.05113]
+      }
+    },
+    "positron": {
+      "style": "positron/style.json",
+      "serve_rendered": true,
+      "serve_data": true,
+      "tilejson": {
+        "bounds": [-180, -85.05113, 180, 85.05113]
+      }
+    },
+    "dark-matter": {
+      "style": "dark-matter/style.json",
+      "serve_rendered": true,
+      "serve_data": true,
+      "tilejson": {
+        "bounds": [-180, -85.05113, 180, 85.05113]
+      }
+    },
+    "dark": {
+      "style": "osm-dark/style.json",
+      "serve_rendered": true,
+      "serve_data": true,
+      "tilejson": {
+        "bounds": [-180, -85.05113, 180, 85.05113]
+      }
+    },
+    "light": {
+      "style": "osm-light/style.json",
+      "serve_rendered": true,
+      "serve_data": true,
+      "tilejson": {
+        "bounds": [-180, -85.05113, 180, 85.05113]
+      }
+    },
+    "white": {
+      "style": "osm-white/style.json",
+      "serve_rendered": true,
+      "serve_data": true,
+      "tilejson": {
+        "bounds": [-180, -85.05113, 180, 85.05113]
+      }
+    },
+    "black": {
+      "style": "osm-black/style.json",
+      "serve_rendered": true,
+      "serve_data": true,
+      "tilejson": {
+        "bounds": [-180, -85.05113, 180, 85.05113]
+      }
+    },
+    "hybrid": {
+      "style": "hybrid/style.json",
+      "serve_rendered": true,
+      "serve_data": true,
+      "tilejson": {
+        "bounds": [-180, -85.05113, 180, 85.05113]
+      }
+    },
+    "offroad": {
+      "style": "offroad/style.json",
+      "serve_rendered": true,
+      "serve_data": true,
+      "tilejson": {
+        "bounds": [-180, -85.05113, 180, 85.05113]
+      }
+    }
+  },
+  "data": {
+    "openmaptiles": {
+      "mbtiles": "planet.mbtiles"
+    },
+    "offroad": {
+      "mbtiles": "offroad.mbtiles"
+    },
+    "contours": {
+      "mbtiles": "contours.mbtiles"
+    },
+    "hillshade": {
+      "mbtiles": "hillshade.mbtiles",
+      "sparse": false
+    }
+  }
+}

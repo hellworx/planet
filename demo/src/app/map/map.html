@@ -1,0 +1,13 @@
+<div class="gl-map" #mapElement></div>
+
+<!-- corner readout: pointer position (WGS84) + current zoom level -->
+<div class="map-readout" aria-live="off">
+  <span class="map-readout-item" title="Pointer position (WGS84)">
+    <i class="bi bi-crosshair"></i>
+    {{ pointer() }}
+  </span>
+  <span class="map-readout-item" title="Zoom level">
+    <i class="bi bi-zoom-in"></i>
+    z {{ zoom() }}
+  </span>
+</div>

@@ -1,0 +1,11 @@
+/* Global layout: navbar on top, everything below fills the viewport */
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
