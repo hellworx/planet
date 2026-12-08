@@ -198,7 +198,7 @@ services:
     # built by `make tilegl-generate-elevation`) are listed in config.json
     # but need not exist yet; without the flag a missing MBTiles is fatal
     entrypoint: ["/bin/sh", "-c",
-                 "mkdir -p /data/styles /data/fonts /data/sprites /data/files && exec /usr/src/app/docker-entrypoint.sh \"$@\"",
+                 "mkdir -p /data/styles /data/fonts /data/sprites /data/files && chmod a+rwX /data/styles /data/fonts /data/sprites /data/files && exec /usr/src/app/docker-entrypoint.sh \"$@\"",
                  "planet-tilegl"]
     command: ["--config", "/data/config.json", "--port", "8080", "--verbose",
               "--ignore-missing-files"]
