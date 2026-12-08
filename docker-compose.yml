@@ -8,8 +8,9 @@
 # postgresql carries both the render (osm) and the nominatim database.
 #
 # All memory caps and ports are env-driven (.env). The defaults below size
-# the serving stack for an 8 GB dev box running a country extract; see
-# README.md for the budget and the import-time caveats.
+# the serving stack for a 16 GB dev box running a country extract; see
+# README.md for the budget and the import-time caveats. Published ports
+# bind to DOCKER_BIND (default 127.0.0.1) so the stack stays off the LAN.
 
 name: planet
 
@@ -21,16 +22,16 @@ services:
     restart: unless-stopped
     # shared by the render and the nominatim database; postgresql.conf is
     # sized to fit inside this cap (shared_buffers + work_mem + misc)
-    mem_limit: ${POSTGRES_MEM:-2.5g}
+    mem_limit: ${POSTGRES_MEM:-4g}
     # run as root so the entrypoint can chown the empty bind-mounted
     # data dir; the postgres daemon itself drops to user `postgres`
     user: root
-    shm_size: ${POSTGRES_SHM:-256m}
+    shm_size: ${POSTGRES_SHM:-512m}
     # the postgis image's default config_file is $PGDATA/postgresql.conf,
     # so point postgres at the tuned conf mounted into /etc/postgresql
     command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
     ports:
-      - "${DOCKER_POSTGRESQL_PORT:-19543}:5432"
+      - "${DOCKER_BIND:-127.0.0.1}:${DOCKER_POSTGRESQL_PORT:-19543}:5432"
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-postgres}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -51,18 +52,18 @@ services:
       context: ./tileosm
     container_name: planet-tileosm
     restart: unless-stopped
-    # renderd threads (RENDER_THREADS) x ~0.5-1 GB mapnik each fit inside
-    # this cap
-    mem_limit: ${TILEOSM_MEM:-2g}
+    # renderd threads (RENDER_THREADS) x ~1 GB mapnik each fit inside this
+    # cap (measured ~1.05 GB per busy thread)
+    mem_limit: ${TILEOSM_MEM:-5g}
     depends_on:
       postgresql:
         condition: service_healthy
     ports:
-      - "${DOCKER_TILEOSM_PORT:-19070}:80"
+      - "${DOCKER_BIND:-127.0.0.1}:${DOCKER_TILEOSM_PORT:-19070}:80"
     environment:
       # renderd threads (run.sh writes it into renderd.conf) - memory-bound,
-      # not CPU-bound: mapnik needs ~0.5-1 GB per busy thread
-      THREADS: ${RENDER_THREADS:-2}
+      # not CPU-bound: mapnik needs ~1 GB per busy thread
+      THREADS: ${RENDER_THREADS:-4}
       POSTGRES_HOST: ${POSTGRES_HOST:-postgresql}
       POSTGRES_PORT: ${POSTGRES_PORT:-5432}
       OSM_DB: ${OSM_DB:-osm}
@@ -74,15 +75,15 @@ services:
       - ./tools/scripts:/opt/scripts:ro
 
   # tools - osm2pgsql / osmium / GDAL / psql workbench for imports and
-  # ad-hoc scripts. Idle (sleep infinity); the cap only matters during
-  # imports, where OSM2PGSQL_CACHE must stay inside it - on an 8 GB box
-  # stop tileosm + tilegl first and raise both for the import (README).
+  # ad-hoc scripts. Idle (sleep infinity), so the cap allocates nothing;
+  # it sizes the one-shot `make import` container, where OSM2PGSQL_CACHE
+  # must stay inside TOOLS_MEM (stop tileosm + tilegl first, README).
   tools:
     build:
       context: ./tools
     container_name: planet-tools
     restart: unless-stopped
-    mem_limit: ${TOOLS_MEM:-512m}
+    mem_limit: ${TOOLS_MEM:-6g}
     entrypoint: ["sleep", "infinity"]
     environment:
       THREADS: ${THREADS:-8}
@@ -94,7 +95,7 @@ services:
       OSM_DB: ${OSM_DB:-osm}
       OSM_DB_USER: ${OSM_DB_USER:-osm}
       OSM_DB_PASSWORD: ${OSM_DB_PASSWORD:?OSM_DB_PASSWORD required (see .env)}
-      OSM2PGSQL_CACHE: ${OSM2PGSQL_CACHE:-2048}
+      OSM2PGSQL_CACHE: ${OSM2PGSQL_CACHE:-4096}
       # index-speed overrides for tools/scripts/import.sh (empty = off)
       OSM_MAINTENANCE_WORK_MEM: ${OSM_MAINTENANCE_WORK_MEM:-}
       OSM_PARALLEL_MAINT_WORKERS: ${OSM_PARALLEL_MAINT_WORKERS:-}
@@ -115,14 +116,14 @@ services:
         NOMINATIM_VERSION: ${NOMINATIM_VERSION:-5.3.2}
     container_name: planet-nominatim
     restart: unless-stopped
-    # the cap only fills during imports: NOMINATIM_OSM2PGSQL_CACHE must stay
-    # inside it; the API itself uses ~0.5 GB across its uvicorn workers
+    # the API uses ~0.5 GB across its uvicorn workers; the import one-shot
+    # of this image runs with a raised NOMINATIM_MEM over this cap
     mem_limit: ${NOMINATIM_MEM:-1g}
     depends_on:
       postgresql:
         condition: service_healthy
     ports:
-      - "${DOCKER_NOMINATIM_PORT:-19090}:8088"
+      - "${DOCKER_BIND:-127.0.0.1}:${DOCKER_NOMINATIM_PORT:-19090}:8088"
     environment:
       # API - the tokenizer + web role are baked into the database at
       # import time, so these and the import settings below must stay in sync
@@ -136,7 +137,7 @@ services:
       NOMINATIM_QUERY_TIMEOUT: 10
       NOMINATIM_REQUEST_TIMEOUT: 60
       PORT: 8088
-      WEB_CONCURRENCY: ${NOMINATIM_API_WORKERS:-1}
+      WEB_CONCURRENCY: ${NOMINATIM_API_WORKERS:-2}
       # import path (entrypoint `import`) - superuser access for the
       # role/db setup in import.sh, which overrides the DSN internally
       POSTGRES_HOST: ${POSTGRES_HOST:-postgresql}
@@ -149,7 +150,7 @@ services:
       NOMINATIM_WEB_PASSWORD: ${NOMINATIM_WEB_PASSWORD:?NOMINATIM_WEB_PASSWORD required (see .env)}
       NOMINATIM_IMPORT_STYLE: ${NOMINATIM_IMPORT_STYLE:-full}
       NOMINATIM_INDEX_THREADS: ${NOMINATIM_INDEX_THREADS:-4}
-      NOMINATIM_OSM2PGSQL_CACHE: ${NOMINATIM_OSM2PGSQL_CACHE:-2048}
+      NOMINATIM_OSM2PGSQL_CACHE: ${NOMINATIM_OSM2PGSQL_CACHE:-4096}
       # partitioned tables - only pay off for planet / multi-region imports
       NOMINATIM_PARTITION: ${NOMINATIM_PARTITION:-no}
     volumes:
@@ -179,14 +180,14 @@ services:
     # cache/style dirs on the root-owned DATA_DIR bind mount
     user: root
     # MapLibre GL native renderer pool (maxRendererPoolSizes in config.json)
-    # + the MBTiles page cache - keep the pool small on an 8 GB box
-    mem_limit: ${TILEGL_MEM:-1g}
+    # + the MBTiles page cache
+    mem_limit: ${TILEGL_MEM:-2g}
     # the config already pins allowedHosts; the env copy just silences the
     # startup HNP warning (it is checked before the config file is read)
     environment:
       TILESERVER_GL_ALLOWED_HOSTS: localhost,127.0.0.1
     ports:
-      - "${DOCKER_TILEGL_PORT:-19100}:8080"
+      - "${DOCKER_BIND:-127.0.0.1}:${DOCKER_TILEGL_PORT:-19100}:8080"
     volumes:
       - ${DATA_DIR:-/nvme/planet}/tilegl:/data
       - ./tilegl/config.json:/data/config.json:ro
@@ -213,7 +214,7 @@ services:
         NGINX_VERSION: ${NGINX_VERSION:-1.29-alpine}
     container_name: planet-nginx
     restart: unless-stopped
-    mem_limit: 64m
+    mem_limit: ${NGINX_MEM:-128m}
     # per-style cache paths live one level below the bind mount; nginx only
     # creates the leaf, so seed the parents (a wiped cache needs them)
     command: ["/bin/sh", "-c",
@@ -231,7 +232,7 @@ services:
       demo:
         condition: service_started
     ports:
-      - "${DOCKER_HTTP_PORT:-19080}:80"
+      - "${DOCKER_BIND:-127.0.0.1}:${DOCKER_HTTP_PORT:-19080}:80"
     volumes:
       - ${DATA_DIR:-/nvme/planet}/cache:/var/cache/nginx
     healthcheck:

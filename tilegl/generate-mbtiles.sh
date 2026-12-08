@@ -45,8 +45,8 @@ rm -f "${MBTILES}"
 # caps the container (heap + off-heap temp storage mmaps). Planet: raise both
 # (e.g. PLANETILER_HEAP=64g PLANETILER_MEM=96g), still inside the phase budget.
 docker run --rm \
-    --memory="${PLANETILER_MEM:-4g}" \
-    -e JAVA_TOOL_OPTIONS="-Xmx${PLANETILER_HEAP:-2g}" \
+    --memory="${PLANETILER_MEM:-6g}" \
+    -e JAVA_TOOL_OPTIONS="-Xmx${PLANETILER_HEAP:-4g}" \
     -v "${DEST}:/data" \
     -v "$(dirname "${FILE}"):/data/import:ro" \
     "${PLANETILER_IMAGE}" \

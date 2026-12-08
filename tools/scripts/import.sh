@@ -43,8 +43,8 @@ echo "Setting up PostgreSQL database ${OSM_DB}"
 ./psql.sh -d "${OSM_DB}" -c "CREATE EXTENSION postgis;"
 ./psql.sh -d "${OSM_DB}" -c "CREATE EXTENSION hstore;"
 
-# Planet-scale index speedup (docs/PlanetDeployment.md B1): raise the index-sort budget and
-# parallel build workers for THIS database only. Applies to every session the
+# Planet-scale index speedup: raise the index-sort budget and parallel
+# build workers for THIS database only. Applies to every session the
 # import opens after this point - osm2pgsql's own index/cluster builds and
 # the indexes.sql/functions.sql run at the end. Unset vars = dev behaviour.
 if [ -n "${OSM_MAINTENANCE_WORK_MEM:-}" ]; then

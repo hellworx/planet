@@ -83,7 +83,7 @@ by the import scripts when a different PBF is imported.
 ## 4. Data pipelines
 
 Each pipeline is independent and long-running; run them one at a time on an
-8 GB box (section 6). Bare PBF filenames resolve under `/data/osm`.
+16 GB box (section 6). Bare PBF filenames resolve under `/data/osm`.
 
 ### 4.1 Render database (`make import file=<name>.pbf`)
 
@@ -141,31 +141,36 @@ troubleshooting:
 | cache | where | ttl | expired by |
 |---|---|---|---|
 | mod_tile disk | `${DATA_DIR}/tiles` | tile expiry vs marker file | `docker compose exec tileosm touch /data/tiles/planet-import-complete` (epoch mtime = "static data"; touch after every re-import) |
-| nginx `osm` zone | `${DATA_DIR}/cache/osm` | 1 day | time, or wipe the zone |
-| nginx per-style zones | `${DATA_DIR}/cache/styles/<style>` | 365 days | flush manually after a style/MBTiles change |
-| nginx `shared` zone | `${DATA_DIR}/cache/shared` | 365 days | style.json / sprites / glyphs / pbf data - flush together with the styles |
+| nginx `osm` zone | `${DATA_DIR}/cache/osm` | 1 day | time, or `make cache-flush` |
+| nginx per-style zones | `${DATA_DIR}/cache/styles/<style>` | 365 days | `make cache-flush` after a style/MBTiles change |
+| nginx `shared` zone | `${DATA_DIR}/cache/shared` | 365 days | style.json / sprites / glyphs / pbf data - flushed together with the styles |
 
 - **Re-imported the database?** expire the mod_tile marker + restart tileosm
-  + flush the `osm` zone.
+  + `make cache-flush`.
 - **Rebuilt a style or an MBTiles?** `docker compose restart tilegl` (it
-  caches open MBTiles headers) + flush `styles/` and `shared/`.
+  caches open MBTiles headers) + `make cache-flush`.
 - `X-Cache-Status` on any `/tiles/...` response shows MISS/HIT/EXPIRED per
   request.
 
 ## 6. Memory budget and imports
 
-Serving caps (`.env`, all env-driven): postgres 2.5g + tileosm 2g + tilegl
-1g + nominatim 1g + tools 512m + nginx/demo 64m - the whole stack fits an
-8 GB box with ~1 GB of page-cache headroom (which the MBTiles and the shape
-files love). `postgresql/postgresql.conf` is sized for its cap;
-`RENDER_THREADS` for renderd; `minRendererPoolSizes`/`maxRendererPoolSizes`
-in `tilegl/config.json` for the GL renderer pool.
+Serving caps (`.env`, all env-driven): postgres 4g + tileosm 5g + tilegl
+2g + nominatim 1g + nginx 128m + demo 64m, plus the tools idle shell (6 g
+cap, allocates nothing) - ~12.3 GB of caps on a 16 GB box; live usage is
+~7 GB and the rest is page cache (which the MBTiles and the shape files
+love). `postgresql/postgresql.conf` is sized for its cap; `RENDER_THREADS`
+for renderd (measured ~1.05 GB of mapnik per busy thread);
+`minRendererPoolSizes`/`maxRendererPoolSizes` in `tilegl/config.json` for
+the GL renderer pool.
 
-Imports break the budget by design - the osm2pgsql cache alone wants more
-than serving leaves free. On an 8 GB box: stop tileosm + tilegl, raise the
-importer's cap + cache (see README "Import caveat"), run one import at a
-time, start the containers again afterwards. The flat-node caches make a
-re-import of the same PBF substantially faster (skip the node pre-scan).
+Imports break the serving budget by design - the osm2pgsql cache alone
+wants more than serving leaves free. Both imports are one-shot `docker
+compose run` containers, so `TOOLS_MEM`/`NOMINATIM_MEM` from the
+environment size them directly: stop tileosm + tilegl, run one import at a
+time (`make import` already runs inside the roomy 6 g tools cap;
+`NOMINATIM_MEM=6g make nominatim-import ...`), start the containers again
+afterwards. The flat-node caches make a re-import of the same PBF
+substantially faster (skip the node pre-scan).
 
 ## 7. The routing table
 
@@ -178,7 +183,7 @@ starts even when an upstream is down.
 |---|---|---|---|
 | `/healthz` | inline | - | - |
 | `/tiles/osm/` | `tileosm:80` | none - mod_tile serves this URI natively (`renderd.conf [default] URI`) | `osm` zone, 1 d, `proxy_cache_lock` on |
-| `/tiles/gl/` | `tilegl:8080` | prefix stripped | `$tile_cache` map: one zone per style + `shared`, 365 d |
+| `/tiles/gl/` | `tilegl:8080` | prefix stripped; `X-Forwarded-Path: tiles/gl` so style.json/TileJSON URLs keep the prefix | `$tile_cache` map: one zone per style + `shared`, 365 d |
 | `/nominatim/` | `nominatim:8088` | prefix stripped | none |
 | `/` | `demo:80` | none | none (SPA statics) |
 

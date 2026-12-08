@@ -119,8 +119,9 @@ def main() -> None:
                     metavar='MINLON,MINLAT,MAXLON,MAXLAT',
                     help="WGS84 extent to render (default: Poland boundary)")
     ap.add_argument('--threads', type=int,
-                    default=int(os.environ.get('RENDER_THREADS', '6')),
-                    help="parallel render_list request threads (default: $RENDER_THREADS or 6)")
+                    default=int(os.environ.get('THREADS', '4')),
+                    help="parallel render_list request threads (default: $THREADS, "
+                         "the renderd thread count, or 4)")
     ap.add_argument('--max-load', type=int, default=16,
                     help="maximum system load before render_list sleeps (default: 16)")
     ap.add_argument('--map', default='default', help="renderd map name (default: default)")

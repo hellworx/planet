@@ -34,7 +34,7 @@ host's `/data/osm` and are never copied into the repo.
 - A disk for `DATA_DIR` (a Poland extract needs ~70 GB for both databases +
   tiles; the planet needs several TB) and the OSM extract in `/data/osm`
   (e.g. from [Geofabrik](https://download.geofabrik.de/))
-- 8 GB RAM — the serving stack is sized to fit (see the budget below)
+- 16 GB RAM — the serving stack is sized to fit (see the budget below)
 - Dev-only credentials ship in `.env.example` — never expose the stack
   publicly as-is
 
@@ -42,27 +42,28 @@ host's `/data/osm` and are never copied into the repo.
 
 ```bash
 git clone <this repo> && cd planet
-cp .env.example .env                  # dev-only defaults for an 8 GB box
+cp .env.example .env                  # dev-only defaults for a 16 GB box
 
 make prepare            # create the DATA_DIR tree (sudo, once)
 make build              # build the images (tileosm compiles mapnik.xml, ~10-20 min)
-make up                 # start all seven services
-docker compose ps       # postgresql healthy; nominatim/demo stay unhealthy until data exists
+make up
+docker compose ps       # postgresql + nginx + tilegl go healthy; the API
+                        # services need data before they answer requests
 
-# load data (each is independent, all long-running - background them).
-# On an 8 GB box stop the serving-heavy containers first (see the budget):
+# load data (all long-running, but run them ONE AT A TIME - imports want
+# more RAM than serving leaves free; see the budget below):
 docker compose stop tileosm tilegl
-nohup make import file=poland-20261206.osm.pbf > /tmp/import.log 2>&1 &
-nohup make nominatim-import file=poland-20261206.osm.pbf > /tmp/nominatim.log 2>&1 &
+make import file=poland-20261206.osm.pbf                       # ~25 min
+NOMINATIM_MEM=6g make nominatim-import file=poland-20261206.osm.pbf  # 1-2 h
 make tilegl-assets
-nohup make tilegl-generate file=poland-20261206.osm.pbf > /tmp/mbtiles.log 2>&1 &
-make tilegl-generate-offroad file=poland-20261206.osm.pbf
-docker compose start tileosm tilegl
+make tilegl-generate file=poland-20261206.osm.pbf              # ~12 min
+make tilegl-generate-offroad file=poland-20261206.osm.pbf      # ~2 min
 
-# expire stale caches and reload
+# bring the renderers back and expire every cache
+docker compose start tileosm tilegl
 docker compose exec tileosm touch /data/tiles/planet-import-complete
 docker compose restart tilegl
-docker compose exec nginx sh -c "find /var/cache/nginx/styles -mindepth 2 -maxdepth 2 -exec rm -rf {} +; find /var/cache/nginx/shared -mindepth 1 -maxdepth 1 -exec rm -rf {} +"
+make cache-flush
 
 open http://localhost:19080/
 ```
@@ -71,31 +72,32 @@ Optional: SRTM relief for the `offroad` style
 (`make tilegl-generate-elevation`) and tile prerendering (`make warmup-osm`,
 `make warmup-gl`).
 
-## Memory budget (8 GB dev box)
+## Memory budget (16 GB dev box)
 
 | service | cap | notes |
 |---|---|---|
-| postgresql | 2.5 g | shared_buffers 1 G, sized by postgresql/postgresql.conf |
-| tileosm | 2 g | `RENDER_THREADS=2` (mapnik needs ~0.5-1 GB per render thread) |
-| tilegl | 1 g | GL renderer pool 1-2 (tilegl/config.json) |
-| nominatim | 1 g | 1 uvicorn worker for the API |
-| tools | 512 m | idle; raised for imports |
-| nginx | 64 m | |
+| postgresql | 4 g | shared_buffers 2 G, sized by postgresql/postgresql.conf |
+| tileosm | 5 g | `RENDER_THREADS=4` (measured ~1.05 GB per busy mapnik thread) |
+| tilegl | 2 g | GL renderer pool 2-4 (tilegl/config.json) |
+| nominatim | 1 g | 2 uvicorn workers for the API (~0.5 GB) |
+| tools | 6 g | idle `sleep` shell - the cap allocates nothing; it sizes the one-shot `make import` |
+| nginx | 128 m | 4 workers, disk-backed caches |
 | demo | 64 m | |
 
-**Import caveat:** imports temporarily need more RAM than serving. On an
-8 GB box stop `tileosm` + `tilegl` first, then raise the importer over them:
+Live serving usage is well under the caps (~7 GB measured); the headroom
+is page cache, which the MBTiles and the shape files love. Published ports
+bind to `127.0.0.1` (`DOCKER_BIND`) unless you set it to `0.0.0.0`.
+
+**Import caveat:** imports temporarily need more RAM than serving. Stop
+`tileosm` + `tilegl`, run **one** import at a time; both imports are
+one-shot containers, so the env caps apply to them directly:
 
 ```bash
 docker compose stop tileosm tilegl
-TOOLS_MEM=4g OSM2PGSQL_CACHE=2048            make import file=<name>.pbf
-NOMINATIM_MEM=4g NOMINATIM_OSM2PGSQL_CACHE=2048  make nominatim-import file=<name>.pbf
+make import file=<name>.pbf                # TOOLS_MEM=6g, OSM2PGSQL_CACHE=4096 from .env
+NOMINATIM_MEM=6g make nominatim-import file=<name>.pbf   # cache 4096 from .env
 docker compose start tileosm tilegl
 ```
-
-(`TOOLS_MEM`/`NOMINATIM_MEM` must take effect at container creation — export
-them, run `docker compose up -d tools` / keep the one-shot `run` fresh, and
-run only one import at a time.)
 
 ## Endpoints
 
@@ -110,6 +112,9 @@ run only one import at a time.)
 | Nominatim API directly | <http://localhost:19090/> (`/search`, `/reverse`, `/status`) |
 | Router cache status header | `curl -sI localhost:19080/tiles/gl/styles/basic/6/33/21.png \| grep X-Cache-Status` |
 | PostgreSQL (both databases) | `psql -h localhost -p 19543 -U postgres` |
+
+All published ports bind to `127.0.0.1` by default; set `DOCKER_BIND` in
+`.env` to share the stack on your LAN.
 
 ```bash
 curl -s http://localhost:19080/healthz                                   # ok
@@ -131,12 +136,13 @@ make bash                # shell in the tools container
 make psql                # psql as superuser
 make nominatim-psql      # psql into the nominatim database
 
-make import file=<name>.pbf               # osm2pgsql -> osm DB          (~1 h Poland, destructive)
+make import file=<name>.pbf               # osm2pgsql -> osm DB          (~25 min Poland, destructive)
 make nominatim-import file=<name>.pbf     # Nominatim DB                 (1-2 h Poland, destructive)
 make tilegl-assets                        # styles, sprites, fonts       (network, minutes)
-make tilegl-generate file=<name>.pbf      # OpenMapTiles MBTiles         (~11 min Poland)
+make tilegl-generate file=<name>.pbf      # OpenMapTiles MBTiles         (~12 min Poland)
 make tilegl-generate-offroad file=<name>.pbf  # offroad overlay MBTiles  (~200 MB)
 make tilegl-generate-elevation            # SRTM relief (contours + hillshade)
+make cache-flush                          # drop every router tile cache
 make warmup-osm ARGS="--zoom 0-12"        # prerender renderd tiles      (hours)
 make warmup-gl ARGS="--style all --zoom 0-8"  # prerender GL styles      (hours)
 ```
@@ -150,7 +156,7 @@ make warmup-gl ARGS="--style all --zoom 0-8"  # prerender GL styles      (hours)
   ```bash
   docker compose exec tileosm touch /data/tiles/planet-import-complete
   docker compose restart tilegl
-  docker compose exec nginx sh -c "find /var/cache/nginx/styles -mindepth 2 -maxdepth 2 -exec rm -rf {} +; find /var/cache/nginx/shared -mindepth 1 -maxdepth 1 -exec rm -rf {} +"
+  make cache-flush
   ```
 
 - The import scripts are **destructive** (they drop their database); flat

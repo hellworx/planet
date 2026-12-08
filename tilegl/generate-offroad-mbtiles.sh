@@ -52,8 +52,8 @@ rm -f "${MBTILES}"
 # NOTE: the default tmpdir is ${DEST}/tmp - the SAME directory the OpenMapTiles
 # build uses. Never run the two builders concurrently.
 docker run --rm \
-    --memory="${PLANETILER_MEM:-4g}" \
-    -e JAVA_TOOL_OPTIONS="-Xmx${PLANETILER_HEAP:-2g}" \
+    --memory="${PLANETILER_MEM:-6g}" \
+    -e JAVA_TOOL_OPTIONS="-Xmx${PLANETILER_HEAP:-4g}" \
     -v "${DEST}:/data" \
     -v "${SCHEMA_DIR}:/schema:ro" \
     -v "$(dirname "${FILE}"):/data/import:ro" \

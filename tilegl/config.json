@@ -24,8 +24,8 @@
         "colours": 256
       }
     },
-    "minRendererPoolSizes": [1],
-    "maxRendererPoolSizes": [2],
+    "minRendererPoolSizes": [2],
+    "maxRendererPoolSizes": [4],
     "staticAttributionText": "(c) OpenMapTiles (c) OpenStreetMap contributors"
   },
   "styles": {

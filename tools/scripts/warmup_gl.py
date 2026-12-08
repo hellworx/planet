@@ -21,7 +21,7 @@ or directly in the container:
 
 Parallelism ceiling: raster tiles are rendered by MapLibre GL on llvmpipe
 (software GL) through a renderer pool sized by `maxRendererPoolSizes` in
-`tilegl/config.json` (currently [2] on the 8 GB dev box), so
+`tilegl/config.json` (currently [2]/[4] on the 16 GB dev box), so
 `--concurrency` above the pool only queues. The pool is not the real limit
 either: one tileserver-gl process saturates its own Node event loop at
 ~20-70 tiles/s (measured on the planet tilesets), so a big host is used by
@@ -50,7 +50,7 @@ LAT_LIMIT = 85.05113
 WORLD_BBOX = (-180.0, -LAT_LIMIT, 180.0, LAT_LIMIT)
 # renderer pool in tilegl/config.json (maxRendererPoolSizes) - above this
 # extra HTTP concurrency only fills the queue
-POOL_CEILING = 2
+POOL_CEILING = 4
 # measured per-process throughput on the planet tilesets: a
 # single tileserver-gl is event-loop bound, so this range - not the core count
 # or the pool - is what a warmup is really limited by

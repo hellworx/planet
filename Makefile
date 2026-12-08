@@ -2,7 +2,8 @@
 #
 # Configuration (ports, credentials, threads, memory caps) lives in .env
 
-.PHONY: all build up down logs prepare bash psql import warmup-osm warmup-gl \
+.PHONY: all build up down logs prepare bash psql import cache-flush \
+        warmup-osm warmup-gl \
         nominatim-import nominatim-psql tilegl-assets tilegl-generate \
         tilegl-generate-offroad tilegl-generate-elevation \
         tilegl-generate-elevation-skadi
@@ -43,12 +44,21 @@ bash:
 psql:
 	docker compose exec tools ./psql.sh
 
-# Import a PBF into postgres (render database). Bare filenames are resolved
-# in /data/import (bind-mounted from the host's /data/osm). Destructive.
-# On an 8 GB box stop tileosm + tilegl first and raise the importer over
-# them, e.g.: TOOLS_MEM=4g make import file=poland-20261206.osm.pbf
+# Import a PBF into postgres (render database) as a one-shot tools
+# container, so TOOLS_MEM/OSM2PGSQL_CACHE from .env size the import
+# directly (a cap only binds when the container is created). Destructive.
+# Bare filenames are resolved in /data/import (bind-mounted from the
+# host's /data/osm). Stop the renderers first (README "Import caveat"):
+#   docker compose stop tileosm tilegl && make import file=poland-20261206.osm.pbf
 import:
-	docker compose exec -T tools bash -c "/opt/scripts/import.sh $(file)"
+	docker compose run --rm --entrypoint bash tools -c "./import.sh $(file)"
+
+# Flush every router cache zone: the carto `osm` zone, the per-style GL
+# zones and the `shared` zone (style.json, sprites, glyphs, vector pbf).
+# After a database re-import also expire the renderd cache:
+#   docker compose exec tileosm touch /data/tiles/planet-import-complete
+cache-flush:
+	docker compose exec nginx sh -c "cd /var/cache/nginx && rm -rf osm styles shared && mkdir -p osm styles shared"
 
 # Warm the renderd tile cache: render the configured extent (Poland bbox,
 # zoom 0-12 by default) through render_list. LONG-RUNNING (hours) - it
@@ -68,10 +78,11 @@ warmup-gl:
 	docker compose exec -T tools python3 /opt/scripts/warmup_gl.py $(ARGS)
 
 # Import a PBF into the Nominatim database (shared postgresql service).
-# Runs as a one-shot container from the same image as the nominatim API.
-# Destructive: drops and recreates the nominatim database. LONG-RUNNING
-# (~1-2 h for a country-sized PBF). On an 8 GB box stop tileosm + tilegl
-# first, e.g.: NOMINATIM_MEM=4g make nominatim-import file=<name>.osm.pbf
+# Runs as a one-shot container from the same image as the nominatim API,
+# so a raised NOMINATIM_MEM applies directly. Destructive: drops and
+# recreates the nominatim database. LONG-RUNNING (~1-2 h for a
+# country-sized PBF). Stop tileosm + tilegl first, e.g.:
+#   NOMINATIM_MEM=6g make nominatim-import file=<name>.osm.pbf
 nominatim-import:
 	docker compose run --rm nominatim import $(file)
 

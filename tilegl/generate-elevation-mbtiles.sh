@@ -127,7 +127,7 @@ if [ "${SKIP_CONTOURS}" = 0 ] || [ "${SKIP_HILLSHADE}" = 0 ]; then
     # ~25 GB - far more than the tools container cap the planet DEM stages are
     # sized for. Pin it so mosaic/warp/shade stay inside TOOLS_MEM.
     docker compose run --rm --no-deps --entrypoint bash \
-        -e "GDAL_CACHEMAX=${GDAL_CACHEMAX:-512}" \
+        -e "GDAL_CACHEMAX=${GDAL_CACHEMAX:-1024}" \
         -e "SRTM_PATTERN=${SRTM_PATTERN}" \
         -e "MINOR_INTERVAL=${MINOR_INTERVAL}" \
         -e "INDEX_INTERVAL=${INDEX_INTERVAL}" \
@@ -244,8 +244,8 @@ if [ "${SKIP_CONTOURS}" = 0 ]; then
     log "building ${MBTILES_CONTOURS}"
     rm -f "${MBTILES_CONTOURS}"
     docker run --rm \
-        --memory="${PLANETILER_MEM:-4g}" \
-        -e JAVA_TOOL_OPTIONS="-Xmx${PLANETILER_HEAP:-2g}" \
+        --memory="${PLANETILER_MEM:-6g}" \
+        -e JAVA_TOOL_OPTIONS="-Xmx${PLANETILER_HEAP:-4g}" \
         -v "${DEST}:/data" \
         -v "${SCHEMA_DIR}:/schema:ro" \
         "${PLANETILER_IMAGE}" \
